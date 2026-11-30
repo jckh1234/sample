@@ -11,19 +11,21 @@ import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
 
 /**
- * Requires a {@code pSession} cookie and a JSON {@code tId}, then asks a {@link SessionTidValidator}
- * whether the two match.
+ * Requires a {@code pSession} cookie and a {@code tId} taken from the request path, then asks a
+ * {@link SessionTidValidator} whether the two match.
+ *
+ * <p>{@code tId} is the last non-empty segment of the request URI. {@code /some/get/1234} and
+ * {@code /some/get/1234/} both yield {@code 1234}. The query string is ignored. The filter does not
+ * read or wrap the request body.
  *
  * <p>The no-arg constructor uses {@link SessionTidValidatorStub} so the filter can be declared in
  * {@code web.xml}. Every failed check sends the same HTTP 401 response and does not continue the
  * chain. The response does not say which check failed.
- *
- * <p>A blank cookie is rejected before the body is read. When the cookie is present, the body is
- * cached with {@link CachedBodyHttpServletRequest} and that wrapper is what the chain receives.
  */
 public class SessionAuthFilter implements Filter {
     public static final String SESSION_COOKIE = "pSession";
@@ -61,31 +63,59 @@ public class SessionAuthFilter implements Filter {
         }
         HttpServletRequest httpRequest = (HttpServletRequest) request;
         String pSession = sessionCookie(httpRequest);
-        if (isBlank(pSession)) {
+        String tId = pathTid(httpRequest.getRequestURI());
+        if (isBlank(pSession) || isBlank(tId) || !validator.matches(pSession, tId)) {
             reject(httpResponse);
             return;
         }
+        chain.doFilter(httpRequest, httpResponse);
+    }
 
-        CachedBodyHttpServletRequest cached;
-        try {
-            cached = new CachedBodyHttpServletRequest(httpRequest);
-        } catch (IOException | RuntimeException ex) {
-            reject(httpResponse);
-            return;
+    /**
+     * Returns the last non-empty path segment, percent-decoded as UTF-8.
+     * A missing segment, a blank segment, or a bad escape returns null.
+     * {@code ?} and {@code #} and anything after them are ignored.
+     */
+    static String pathTid(String requestUri) {
+        if (requestUri == null || requestUri.isEmpty()) {
+            return null;
         }
+        int end = requestUri.length();
+        int query = requestUri.indexOf('?');
+        if (query >= 0 && query < end) {
+            end = query;
+        }
+        int fragment = requestUri.indexOf('#');
+        if (fragment >= 0 && fragment < end) {
+            end = fragment;
+        }
+        String segment = null;
+        int start = 0;
+        for (int i = 0; i <= end; i++) {
+            if (i == end || requestUri.charAt(i) == '/') {
+                if (i > start) {
+                    segment = requestUri.substring(start, i);
+                }
+                start = i + 1;
+            }
+        }
+        if (segment == null) {
+            return null;
+        }
+        String decoded = decodeSegment(segment);
+        if (decoded == null) {
+            return null;
+        }
+        String trimmed = decoded.strip();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
 
-        final String tId;
+    private static String decodeSegment(String segment) {
         try {
-            tId = JsonTidFinder.findTid(cached.cachedBody(), cached.getCharacterEncoding());
-        } catch (RuntimeException ex) {
-            reject(httpResponse);
-            return;
+            return URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException ex) {
+            return null;
         }
-        if (isBlank(tId) || !validator.matches(pSession, tId)) {
-            reject(httpResponse);
-            return;
-        }
-        chain.doFilter(cached, httpResponse);
     }
 
     private static String sessionCookie(HttpServletRequest request) {

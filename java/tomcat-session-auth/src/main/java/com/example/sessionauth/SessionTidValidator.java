@@ -9,7 +9,7 @@ package com.example.sessionauth;
 public interface SessionTidValidator {
     /**
      * @param pSession cookie value, never null or blank when the filter itself calls this
-     * @param tId      identifier from the JSON body, never null or blank when the filter itself calls this
+     * @param tId      identifier from the last path segment, never null or blank when the filter itself calls this
      * @return true when the two values match
      */
     boolean matches(String pSession, String tId);

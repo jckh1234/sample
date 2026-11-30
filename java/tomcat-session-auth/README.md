@@ -6,43 +6,30 @@ This sample is separate from `StateFileProcessor` in the parent folder.
 
 ## What it checks
 
-Every check below has to succeed. Any failure sends HTTP 401 with the body `Unauthorized` and does not call the rest of the filter chain. That response is the same for every failure, including a missing cookie, a missing or empty `tId`, a body that is empty or not JSON, and a stub that returns false.
+Every check below has to succeed. Any failure sends HTTP 401 with the body `Unauthorized` and does not call the rest of the filter chain. That response is the same for every failure, including a missing cookie, a missing or blank `tId`, and a stub that returns false.
 
-1. The request has a cookie named `pSession`. The name is case-sensitive. The value must be present and not blank. The first cookie with that name is the one that is used. A blank cookie is rejected before the body is read.
-2. The body is JSON and contains a field named `tId` (exact case). The value may be a string or a number. A blank string fails. Objects and arrays are searched in document order. A string value that starts with `{` or `[` (after trimming) is parsed and searched again. A non-empty string stored directly in `tId` is the identifier, including when that string itself starts with `{`.
+1. The request has a cookie named `pSession`. The name is case-sensitive. The value must be present and not blank. The first cookie with that name is the one that is used.
+2. `tId` is the last non-empty segment of the request URI. The query string is ignored. A missing or blank segment fails. The segment is percent-decoded as UTF-8, then surrounding whitespace is removed. `+` stays a plus sign. A bad `%` escape fails the same way as a missing segment.
 3. `SessionTidValidator.matches` returns true for that cookie and `tId`.
 
 The no-arg constructor uses `SessionTidValidatorStub`. Tomcat uses that constructor when the filter is declared in `web.xml`.
 
-## JSON shapes
+The filter does not read or wrap the request body. The servlet reads the original stream.
 
-Plain JSON. Field names and nesting can vary. `tId` is still required:
+## Path examples
 
-```json
-{"order":{"name":"ada","tId":"1234"}}
-```
+| Request URI | `tId` |
+| --- | --- |
+| `/some/get/1234` | `1234` |
+| `/some/get/1234/` | `1234` |
+| `/some/get/1234?x=1` | `1234` |
+| `/` | rejected |
 
-```json
-{"tId":1234}
-```
-
-The payload can also be a JSON string inside another field. The field does not have to be named `payload`:
-
-```json
-{"payload":"{\"tId\":\"1234\"}"}
-```
-
-```json
-{"envelope":"{\"meta\":1,\"tId\":1234}"}
-```
-
-An empty `tId` fails even if another `tId` appears later in the document. Duplicate field names are rejected. The cached body is limited to 1 MiB, and the JSON walk stops after 32 levels. Both limits fail with the same 401.
-
-Numbers are passed to the validator as plain decimal text (`1234`, `0`, `1.5`). Strings are trimmed. The servlet still sees the original body bytes.
+`/some/get/%20/` has a blank last segment and is rejected. A query such as `?tId=9999` is not used.
 
 ## Register in web.xml
 
-`javax.servlet-api` is `provided`. Tomcat 9 supplies it. The webapp also needs `jackson-databind` on its classpath (`WEB-INF/lib`). This sample uses 2.21.8, the same Jackson line as `aws-external-api`.
+`javax.servlet-api` is `provided`. Tomcat 9 supplies it. This sample has no other runtime dependency.
 
 Add the filter classes to the webapp classpath, then copy this into `WEB-INF/web.xml`. The full example file is [web.xml](web.xml).
 
@@ -58,9 +45,7 @@ Add the filter classes to the webapp classpath, then copy this into `WEB-INF/web
 </filter-mapping>
 ```
 
-`/*` also rejects requests that have no JSON body, such as GET. Narrow `url-pattern` to the paths that post JSON.
-
-The filter has to run before anything else reads the body. On success it passes a `CachedBodyHttpServletRequest` down the chain. The servlet can call `getInputStream()` or `getReader()`, including more than once, and both read the original bytes from the start. If the request did not set a character encoding, the wrapper sets UTF-8 before reading so the JSON parse and `getReader()` agree.
+`/*` also rejects a path with no usable segment, such as `/`. Narrow `url-pattern` to the paths that end with `tId` when that is what you want.
 
 ## Stub
 
