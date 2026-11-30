@@ -42,3 +42,7 @@ A missing day does not move the returned date by itself. A later file in the sam
 `saveToDb` is a stub. Replace its body before relying on the returned date. An empty stub still counts as a successful save, and that date will not be read again once a later bookmark is persisted.
 
 `lastReadDate` is not stored inside this class. The caller must persist the returned value.
+
+## Other Java sample
+
+[tomcat-session-auth](tomcat-session-auth/README.md) is a separate Java 11 Tomcat 9 filter. `StateFileProcessor` does not use it.

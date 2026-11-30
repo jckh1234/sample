@@ -15,3 +15,7 @@ The returned date is the last date whose file was saved. If a date in the range 
 ## External API sample
 
 [aws-external-api](aws-external-api/README.md) is a separate AWS sample: an OpenAPI file imported by API Gateway, an Okta REQUEST authorizer Lambda, a proxy Lambda, and HashiCorp Vault for the Okta client secret. It is not part of the state-file processors above. Explanations in that README are in Traditional Chinese.
+
+## Tomcat session filter
+
+[java/tomcat-session-auth](java/tomcat-session-auth/README.md) is a separate Java 11 sample for Tomcat 9. `SessionAuthFilter` is a `javax.servlet.Filter` that requires a `pSession` cookie and a JSON `tId`, then asks a stub whether the two match. It is not part of the state-file processors above.
