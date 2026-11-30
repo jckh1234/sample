@@ -4,6 +4,10 @@
   Copy the filter and filter-mapping into the application's WEB-INF/web.xml.
   Tomcat instantiates SessionAuthFilter with its no-arg constructor, which uses
   SessionTidValidatorStub.
+
+  tId is the last non-empty segment of the request URI. /some/get/1234 and
+  /some/get/1234/ both use 1234. The query string is ignored. The filter does not
+  read the body. A path with no usable segment, such as /, is rejected with 401.
 -->
 <web-app xmlns="http://xmlns.jcp.org/xml/ns/javaee"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

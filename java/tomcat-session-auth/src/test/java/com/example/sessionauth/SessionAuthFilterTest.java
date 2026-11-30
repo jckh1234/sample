@@ -3,6 +3,7 @@ package com.example.sessionauth;
 import org.junit.jupiter.api.Test;
 
 import javax.servlet.FilterChain;
+import javax.servlet.ReadListener;
 import javax.servlet.ServletException;
 import javax.servlet.ServletInputStream;
 import javax.servlet.ServletOutputStream;
@@ -13,85 +14,109 @@ import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class SessionAuthFilterTest {
     @Test
-    void noArgConstructorUsesTheStubAndForwardsACachedBody() throws Exception {
+    void lastNonEmptyPathSegmentIsTheTid() {
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/1234"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/1234/"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/1234/?x=1"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/1234?x=1"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some//get///1234//"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/app/some/get/1234"));
+        assertEquals("get", SessionAuthFilter.pathTid("/some/get/"));
+        assertEquals("a+b", SessionAuthFilter.pathTid("/some/get/a+b"));
+        assertEquals("12/34", SessionAuthFilter.pathTid("/some/get/12%2F34"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/%31%32%33%34"));
+        assertEquals("1234", SessionAuthFilter.pathTid("/some/get/%201234%20"));
+        assertNull(SessionAuthFilter.pathTid(null));
+        assertNull(SessionAuthFilter.pathTid(""));
+        assertNull(SessionAuthFilter.pathTid("/"));
+        assertNull(SessionAuthFilter.pathTid("//"));
+        assertNull(SessionAuthFilter.pathTid("/some/get/%20%20/"));
+        assertNull(SessionAuthFilter.pathTid("/some/get/%"));
+        assertNull(SessionAuthFilter.pathTid("/some/get/%ZZ"));
+    }
+
+    @Test
+    void noArgConstructorForwardsTheOriginalRequestAndDoesNotReadTheBody() throws Exception {
         SessionAuthFilter filter = SessionAuthFilter.class.getDeclaredConstructor().newInstance();
-        byte[] body = "{\"order\":{\"tId\":\"1234\"}}\n".getBytes(StandardCharsets.UTF_8);
-        HttpServletRequest request = request(" session-a ", body);
+        byte[] body = "untouched".getBytes(StandardCharsets.UTF_8);
+        ServletInputStream input = input(body);
+        HttpServletRequest request = request(" session-a ", "/some/get/1234", "tId=ignored");
+        when(request.getInputStream()).thenReturn(input);
         HttpServletResponse response = response();
         ReadingChain chain = new ReadingChain();
 
         filter.doFilter(request, response, chain);
 
-        assertInstanceOf(CachedBodyHttpServletRequest.class, chain.forwarded);
-        assertArrayEquals(body, chain.firstRead);
-        assertArrayEquals(body, chain.secondRead);
-        assertEquals("{\"order\":{\"tId\":\"1234\"}}\n", chain.readerText);
+        assertTrue(chain.called);
+        assertSame(request, chain.forwarded);
+        assertArrayEquals(body, readAll(chain.forwarded.getInputStream()));
+        verify(request, times(1)).getInputStream();
+        verify(request, never()).getReader();
         verify(response, never()).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
     }
 
     @Test
-    void acceptsAPayloadWrappedAsAJsonString() throws Exception {
+    void queryStringIsNotTheTid() throws Exception {
         RecordingValidator validator = new RecordingValidator(true);
-        SessionAuthFilter filter = new SessionAuthFilter(validator);
-        String json = "{\"payload\":\"{\\\"tId\\\":\\\"1234\\\"}\",\"other\":true}";
-        HttpServletRequest request = request("abc", json.getBytes(StandardCharsets.UTF_8));
+        HttpServletRequest request = request("abc", "/some/get", "tId=9999");
         ReadingChain chain = new ReadingChain();
 
-        filter.doFilter(request, response(), chain);
+        new SessionAuthFilter(validator).doFilter(request, response(), chain);
 
+        assertTrue(chain.called);
         assertEquals("abc", validator.session);
-        assertEquals("1234", validator.tid);
-        assertEquals(json, new String(chain.firstRead, StandardCharsets.UTF_8));
+        assertEquals("get", validator.tid);
+        verify(request, never()).getInputStream();
+        verify(request, never()).getReader();
     }
 
     @Test
-    void acceptsANumericTid() throws Exception {
+    void trailingSlashUsesTheLastNonEmptySegment() throws Exception {
         RecordingValidator validator = new RecordingValidator(true);
-        SessionAuthFilter filter = new SessionAuthFilter(validator);
-        HttpServletRequest request = request("abc", "{\"tId\":1234}".getBytes(StandardCharsets.UTF_8));
+        HttpServletRequest request = request("abc", "/some/get/1234/", null);
         ReadingChain chain = new ReadingChain();
 
-        filter.doFilter(request, response(), chain);
+        new SessionAuthFilter(validator).doFilter(request, response(), chain);
 
-        assertTrue(chain.called);
         assertEquals("1234", validator.tid);
+        assertSame(request, chain.forwarded);
     }
 
     @Test
     void everyFailureIsTheSameUnauthorizedResponseAndStopsTheChain() throws Exception {
-        assertUnauthorized(null, "{\"tId\":\"1\"}");
-        assertUnauthorized("", "{\"tId\":\"1\"}");
-        assertUnauthorized("   ", "{\"tId\":\"1\"}");
+        assertUnauthorized(null, "/some/get/1");
+        assertUnauthorized("", "/some/get/1");
+        assertUnauthorized("   ", "/some/get/1");
+        assertUnauthorized("secret-cookie", "/");
         assertUnauthorized("secret-cookie", "");
-        assertUnauthorized("secret-cookie", "   ");
-        assertUnauthorized("secret-cookie", "{}");
-        assertUnauthorized("secret-cookie", "[]");
-        assertUnauthorized("secret-cookie", "not-json");
-        assertUnauthorized("secret-cookie", "{\"tid\":\"1\"}");
-        assertUnauthorized("secret-cookie", "{\"tId\":\"\"}");
-        assertUnauthorized("secret-cookie", "{\"tId\":\"   \"}");
-        assertUnauthorized("secret-cookie", "{\"payload\":\"{\\\"tId\\\":\\\"\\\"}\"}");
+        assertUnauthorized("secret-cookie", "/some/get/%20/");
+        assertUnauthorized("secret-cookie", "/some/get/%");
 
         RecordingValidator reject = new RecordingValidator(false);
-        byte[] denied = capture(new SessionAuthFilter(reject), "secret-cookie", "{\"tId\":\"secret-tid\"}");
+        byte[] denied = capture(new SessionAuthFilter(reject), "secret-cookie", "/some/get/secret-tid");
         assertArrayEquals("Unauthorized".getBytes(StandardCharsets.UTF_8), denied);
         assertEquals("secret-cookie", reject.session);
         assertEquals("secret-tid", reject.tid);
@@ -100,8 +125,8 @@ class SessionAuthFilterTest {
     }
 
     @Test
-    void missingCookieDoesNotReadTheBody() throws Exception {
-        HttpServletRequest request = request(null, "{\"tId\":\"1\"}".getBytes(StandardCharsets.UTF_8));
+    void queryOnlyTidIsRejected() throws Exception {
+        HttpServletRequest request = request("session", "/", "tId=1234");
         HttpServletResponse response = response();
         FilterChain chain = mock(FilterChain.class);
 
@@ -110,6 +135,7 @@ class SessionAuthFilterTest {
         verify(request, never()).getInputStream();
         verify(chain, never()).doFilter(any(ServletRequest.class), any(ServletResponse.class));
         verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        assertEquals("Unauthorized", responseText(response));
     }
 
     @Test
@@ -122,10 +148,7 @@ class SessionAuthFilterTest {
                 new Cookie(SessionAuthFilter.SESSION_COOKIE, "  first "),
                 new Cookie(SessionAuthFilter.SESSION_COOKIE, "second")
         });
-        byte[] body = "{\"tId\":\"9\"}".getBytes(StandardCharsets.UTF_8);
-        when(request.getCharacterEncoding()).thenReturn("UTF-8");
-        when(request.getContentLengthLong()).thenReturn((long) body.length);
-        when(request.getInputStream()).thenReturn(ServletStreams.input(body));
+        when(request.getRequestURI()).thenReturn("/some/get/9");
         ReadingChain chain = new ReadingChain();
 
         new SessionAuthFilter(validator).doFilter(request, response(), chain);
@@ -142,6 +165,7 @@ class SessionAuthFilterTest {
                 new Cookie(SessionAuthFilter.SESSION_COOKIE, " "),
                 new Cookie(SessionAuthFilter.SESSION_COOKIE, "later")
         });
+        when(request.getRequestURI()).thenReturn("/some/get/9");
         HttpServletResponse response = response();
         FilterChain chain = mock(FilterChain.class);
 
@@ -153,20 +177,6 @@ class SessionAuthFilterTest {
     }
 
     @Test
-    void oversizedBodyIsUnauthorized() throws Exception {
-        HttpServletRequest request = request("session", new byte[0]);
-        when(request.getContentLengthLong()).thenReturn(CachedBodyHttpServletRequest.MAX_CACHED_BODY_BYTES + 1L);
-        HttpServletResponse response = response();
-        FilterChain chain = mock(FilterChain.class);
-
-        new SessionAuthFilter().doFilter(request, response, chain);
-
-        verify(chain, never()).doFilter(any(ServletRequest.class), any(ServletResponse.class));
-        verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        assertEquals("Unauthorized", responseText(response));
-    }
-
-    @Test
     void validatorExceptionDoesNotContinueTheChainOrBecome401() throws Exception {
         SessionTidValidator broken = new SessionTidValidator() {
             @Override
@@ -174,7 +184,7 @@ class SessionAuthFilterTest {
                 throw new IllegalStateException("service down");
             }
         };
-        HttpServletRequest request = request("session", "{\"tId\":\"1\"}".getBytes(StandardCharsets.UTF_8));
+        HttpServletRequest request = request("session", "/some/get/1", null);
         HttpServletResponse response = response();
         FilterChain chain = mock(FilterChain.class);
 
@@ -191,24 +201,25 @@ class SessionAuthFilterTest {
         assertThrows(NullPointerException.class, () -> new SessionAuthFilter(null));
     }
 
-    private static void assertUnauthorized(String cookie, String json) throws Exception {
-        byte[] body = capture(new SessionAuthFilter(), cookie, json);
+    private static void assertUnauthorized(String cookie, String uri) throws Exception {
+        byte[] body = capture(new SessionAuthFilter(), cookie, uri);
         assertArrayEquals("Unauthorized".getBytes(StandardCharsets.UTF_8), body);
     }
 
-    private static byte[] capture(SessionAuthFilter filter, String cookie, String json)
+    private static byte[] capture(SessionAuthFilter filter, String cookie, String uri)
             throws IOException, ServletException {
-        byte[] body = json.getBytes(StandardCharsets.UTF_8);
-        HttpServletRequest request = request(cookie, body);
+        HttpServletRequest request = request(cookie, uri, "unused=1");
         HttpServletResponse response = response();
         FilterChain chain = mock(FilterChain.class);
         filter.doFilter(request, response, chain);
+        verify(request, never()).getInputStream();
+        verify(request, never()).getReader();
         verify(chain, never()).doFilter(any(ServletRequest.class), any(ServletResponse.class));
         verify(response).setStatus(HttpServletResponse.SC_UNAUTHORIZED);
         return responseBytes(response);
     }
 
-    private static HttpServletRequest request(String cookieValue, byte[] body) throws IOException {
+    private static HttpServletRequest request(String cookieValue, String uri, String query) {
         HttpServletRequest request = mock(HttpServletRequest.class);
         if (cookieValue == null) {
             when(request.getCookies()).thenReturn(null);
@@ -217,9 +228,8 @@ class SessionAuthFilterTest {
                     new Cookie(SessionAuthFilter.SESSION_COOKIE, cookieValue)
             });
         }
-        when(request.getCharacterEncoding()).thenReturn(StandardCharsets.UTF_8.name());
-        when(request.getContentLengthLong()).thenReturn((long) body.length);
-        when(request.getInputStream()).thenReturn(ServletStreams.input(body));
+        when(request.getRequestURI()).thenReturn(uri);
+        when(request.getQueryString()).thenReturn(query);
         return request;
     }
 
@@ -242,17 +252,12 @@ class SessionAuthFilterTest {
             }
         });
         when(response.isCommitted()).thenReturn(false);
-        sink.reset();
-        responseBytes(response, sink);
+        BODIES.put(response, sink);
         return response;
     }
 
-    private static final java.util.Map<HttpServletResponse, ByteArrayOutputStream> BODIES =
-            new java.util.IdentityHashMap<HttpServletResponse, ByteArrayOutputStream>();
-
-    private static void responseBytes(HttpServletResponse response, ByteArrayOutputStream sink) {
-        BODIES.put(response, sink);
-    }
+    private static final Map<HttpServletResponse, ByteArrayOutputStream> BODIES =
+            new IdentityHashMap<HttpServletResponse, ByteArrayOutputStream>();
 
     private static byte[] responseBytes(HttpServletResponse response) {
         return BODIES.get(response).toByteArray();
@@ -262,40 +267,54 @@ class SessionAuthFilterTest {
         return new String(responseBytes(response), StandardCharsets.UTF_8);
     }
 
+    private static ServletInputStream input(byte[] body) {
+        ByteArrayInputStream source = new ByteArrayInputStream(body);
+        return new ServletInputStream() {
+            @Override
+            public int read() {
+                return source.read();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length) {
+                return source.read(buffer, offset, length);
+            }
+
+            @Override
+            public boolean isFinished() {
+                return source.available() == 0;
+            }
+
+            @Override
+            public boolean isReady() {
+                return true;
+            }
+
+            @Override
+            public void setReadListener(ReadListener readListener) {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+
+    private static byte[] readAll(ServletInputStream input) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[32];
+        int read;
+        while ((read = input.read(chunk)) != -1) {
+            buffer.write(chunk, 0, read);
+        }
+        return buffer.toByteArray();
+    }
+
     private static final class ReadingChain implements FilterChain {
         private boolean called;
         private ServletRequest forwarded;
-        private byte[] firstRead;
-        private byte[] secondRead;
-        private String readerText;
 
         @Override
-        public void doFilter(ServletRequest request, ServletResponse response) throws IOException {
+        public void doFilter(ServletRequest request, ServletResponse response) {
             called = true;
             forwarded = request;
-            firstRead = readAll(request.getInputStream());
-            secondRead = readAll(request.getInputStream());
-            readerText = readFully(request.getReader());
-        }
-
-        private static byte[] readAll(ServletInputStream input) throws IOException {
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[32];
-            int read;
-            while ((read = input.read(chunk)) != -1) {
-                buffer.write(chunk, 0, read);
-            }
-            return buffer.toByteArray();
-        }
-
-        private static String readFully(java.io.BufferedReader reader) throws IOException {
-            StringBuilder text = new StringBuilder();
-            char[] chunk = new char[32];
-            int read;
-            while ((read = reader.read(chunk)) != -1) {
-                text.append(chunk, 0, read);
-            }
-            return text.toString();
         }
     }
 

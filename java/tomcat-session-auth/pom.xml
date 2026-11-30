@@ -10,13 +10,12 @@
   <packaging>jar</packaging>
 
   <name>tomcat-session-auth</name>
-  <description>Java 11 Tomcat 9 filter sample. Requires a pSession cookie and a JSON tId.</description>
+  <description>Java 11 Tomcat 9 filter sample. Requires a pSession cookie and a tId path segment.</description>
 
   <properties>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
     <maven.compiler.release>11</maven.compiler.release>
-    <jackson.version>2.21.8</jackson.version>
     <servlet.version>4.0.1</servlet.version>
     <junit.version>5.10.2</junit.version>
     <mockito.version>4.11.0</mockito.version>
@@ -28,11 +27,6 @@
       <artifactId>javax.servlet-api</artifactId>
       <version>${servlet.version}</version>
       <scope>provided</scope>
-    </dependency>
-    <dependency>
-      <groupId>com.fasterxml.jackson.core</groupId>
-      <artifactId>jackson-databind</artifactId>
-      <version>${jackson.version}</version>
     </dependency>
     <dependency>
       <groupId>org.junit.jupiter</groupId>
