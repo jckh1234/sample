@@ -19,3 +19,7 @@ The returned date is the last date whose file was saved. If a date in the range 
 ## Tomcat session filter
 
 [java/tomcat-session-auth](java/tomcat-session-auth/README.md) is a separate Java 11 sample for Tomcat 9. `SessionAuthFilter` is a `javax.servlet.Filter` that requires a `pSession` cookie and a JSON `tId`, then asks a stub whether the two match. It is not part of the state-file processors above.
+
+## Rate limit
+
+[java/rate-limit](java/rate-limit/README.md) is a separate Java 11 sample. A Spring MVC 5.3 `HandlerInterceptor` and a Tomcat 9 `javax.servlet.Filter` each allow 60 requests per 60 seconds per client address, in memory on that server. It is not part of the state-file processors above.
