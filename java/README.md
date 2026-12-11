@@ -43,6 +43,8 @@ A missing day does not move the returned date by itself. A later file in the sam
 
 `lastReadDate` is not stored inside this class. The caller must persist the returned value.
 
-## Other Java sample
+## Other Java samples
 
 [tomcat-session-auth](tomcat-session-auth/README.md) is a separate Java 11 Tomcat 9 filter. `StateFileProcessor` does not use it.
+
+[rate-limit](rate-limit/README.md) is a separate Java 11 sample. `RateLimitInterceptor` is a Spring MVC 5.3 interceptor and `RateLimitFilter` is a Tomcat 9 filter. Each allows 60 requests per 60 seconds for a client address. `StateFileProcessor` does not use it.
